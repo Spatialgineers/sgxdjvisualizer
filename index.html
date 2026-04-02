@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SGX | Master Gestural Deck</title>
+    
+    <!-- Fuentes SGX -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet">
+    
+    <!-- Dependencias MediaPipe & Three.js -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <style>
+        /* --- BRAND GUIDELINES SPATIALGINEERS --- */
+        :root {
+            --sgx-blue: #32527B;
+            --sgx-yellow: #FDCC0D;
+            --sgx-orange: #B87333;
+            --sgx-gray: #888888;
+            --bg-color: #020203;
+        }
+
+        body, html {
+            margin: 0; padding: 0; width: 100vw; height: 100vh;
+            overflow: hidden; background-color: var(--bg-color);
+            font-family: 'Rajdhani', sans-serif; color: #fff;
+            user-select: none; -webkit-user-select: none;
+        }
+
+        #canvas-container { position: absolute; inset: 0; z-index: 1; }
+
+        /* --- UI DOCKED MINIMALISTA --- */
+        #hud-container {
+            position: absolute; inset: 0; pointer-events: none; z-index: 10;
+            display: flex; flex-direction: column; justify-content: space-between;
+        }
+
+        .top-nav {
+            display: flex; justify-content: space-between; align-items: flex-start;
+            padding: 15px; gap: 10px;
+        }
+        
+        .brand-logo {
+            background: rgba(5,5,8,0.85); backdrop-filter: blur(10px);
+            border-left: 4px solid var(--sgx-blue); padding: 8px 15px;
+            border-radius: 0 8px 8px 0; box-shadow: 0 5px 15px rgba(0,0,0,0.8);
+        }
+        .brand-logo h1 { font-family: 'Orbitron'; font-size: clamp(1rem, 2vw, 1.2rem); margin: 0; letter-spacing: 2px; color: #fff; }
+        .brand-logo h2 { font-size: clamp(0.65rem, 1vw, 0.75rem); margin: 0; color: var(--sgx-yellow); letter-spacing: 3px; }
+        
+        .top-right-controls {
+            display: flex; gap: 10px; align-items: flex-start; pointer-events: auto;
+        }
+
+        .hud-btn {
+            background: rgba(5,5,8,0.85); backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.2); color: #fff;
+            padding: 8px 15px; font-family: 'Orbitron'; font-size: 0.8rem;
+            border-radius: 6px; cursor: pointer; transition: 0.3s;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.8);
+        }
+        .hud-btn:hover { border-color: var(--sgx-yellow); color: var(--sgx-yellow); }
+
+        .camera-monitor {
+            width: 100px; aspect-ratio: 4/3;
+            background: #000; border: 1px solid rgba(50, 82, 123, 0.5); border-radius: 6px;
+            overflow: hidden; opacity: 0.6; transition: 0.3s; position: relative;
+        }
+        .camera-monitor:hover { opacity: 1; border-color: var(--sgx-yellow); }
+        canvas#output_canvas { width: 100%; height: 100%; transform: scaleX(-1); object-fit: cover; }
+        video#input_video { display: none; }
+
+        /* Crosshairs & Status */
+        .tracker-dot { position: absolute; width: 10px; height: 10px; border-radius: 50%; transform: translate(-50%, -50%); transition: opacity 0.2s; opacity: 0;}
+        #dot-l { background: var(--sgx-orange); box-shadow: 0 0 10px var(--sgx-orange); z-index: 20;}
+        #dot-r { background: var(--sgx-yellow); box-shadow: 0 0 10px var(--sgx-yellow); z-index: 20;}
+        
+        #cam-status {
+            position: absolute; inset: 0; background: rgba(5,5,8,0.8); display: none;
+            flex-direction: column; align-items: center; justify-content: center;
+            font-family: 'Orbitron'; font-size: 0.65rem; color: var(--sgx-orange); text-align: center;
+        }
+
+        .bottom-decks {
+            display: flex; justify-content: space-between; align-items: flex-end;
+            padding: 15px; gap: 15px;
+        }
+
+        .midi-controller {
+            background: rgba(5,5,8,0.85); backdrop-filter: blur(15px);
+            border: 1px solid rgba(255,255,255,0.05); border-radius: 10px;
+            padding: 12px; width: clamp(180px, 22vw, 260px);
+            box-shadow: 0 5px 20px rgba(0,0,0,0.9);
+        }
+        .deck-l { border-top: 4px solid var(--sgx-orange); }
+        .deck-r { border-top: 4px solid var(--sgx-yellow); }
+
+        .deck-title { font-family: 'Orbitron'; font-size: 0.75rem; color: var(--sgx-gray); margin-bottom: 10px; letter-spacing: 1px; display: flex; justify-content: space-between;}
+        
+        .pad-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+        .pad {
+            padding: 6px 0; text-align: center; font-size: 0.65rem; font-weight: bold;
+            background: rgba(255,255,255,0.02); border-radius: 4px; color: #555;
+            border: 1px solid rgba(255,255,255,0.05); transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        .pad.active-L { background: rgba(184, 115, 51, 0.2); color: #fff; border-color: var(--sgx-orange); box-shadow: 0 0 15px rgba(184, 115, 51, 0.6) inset; transform: scale(1.05);}
+        .pad.active-R { background: rgba(253, 204, 13, 0.2); color: #fff; border-color: var(--sgx-yellow); box-shadow: 0 0 15px rgba(253, 204, 13, 0.6) inset; transform: scale(1.05);}
+        
+        .xy-display { font-family: monospace; font-size: 0.75rem; color: #fff; }
+        .xy-row { display: flex; align-items: center; margin-bottom: 5px; }
+        .xy-label { width: 40px; color: var(--sgx-gray); font-family: 'Rajdhani'; font-size: 0.75rem; font-weight: bold;}
+        .xy-bar-bg { flex-grow: 1; height: 6px; background: rgba(255,255,255,0.05); border-radius: 3px; overflow: hidden; position: relative;}
+        .xy-bar-fill { height: 100%; width: 0%; transition: width 0.05s linear; }
+        .fill-L { background: var(--sgx-orange); box-shadow: 0 0 8px var(--sgx-orange);}
+        .fill-R { background: var(--sgx-yellow); box-shadow: 0 0 8px var(--sgx-yellow);}
+
+        /* Boot Screen Modal Compacto */
+        #boot-screen {
+            position: absolute; inset: 0; background: rgba(3,3,5,0.98); z-index: 100;
+            display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: auto;
+        }
+        .boot-content { max-width: 450px; text-align: center; padding: 20px;}
+        #boot-screen h1 { font-family: 'Orbitron'; font-size: clamp(1.8rem, 4vw, 2.5rem); color: var(--sgx-yellow); margin: 0 0 5px 0; text-shadow: 0 0 20px rgba(253, 204, 13, 0.4);}
+        #boot-screen h3 { color: var(--sgx-blue); letter-spacing: 3px; margin: 0 0 20px 0; font-size: 0.9rem;}
+        
+        .compact-instr { background: rgba(255,255,255,0.02); padding: 15px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.05); margin-bottom: 25px; text-align: left;}
+        .c-org { color: var(--sgx-orange); } .c-yel { color: var(--sgx-yellow); }
+        .compact-instr p { margin: 8px 0; font-size: 0.85rem; color: #aaa; line-height: 1.4;}
+        .compact-instr span { color: #fff; font-weight: bold; font-family: 'Orbitron'; font-size: 0.75rem; display: inline-block; width: 60px;}
+
+        .btn-primary {
+            background: rgba(253, 204, 13, 0.1); color: var(--sgx-yellow); border: 2px solid var(--sgx-yellow);
+            padding: 12px 30px; font-family: 'Orbitron'; font-size: 1rem; border-radius: 30px;
+            cursor: pointer; transition: 0.3s; letter-spacing: 1px;
+        }
+        .btn-primary:hover { background: var(--sgx-yellow); color: var(--bg-color); box-shadow: 0 0 20px rgba(253, 204, 13, 0.6); transform: translateY(-2px);}
+        
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div id="boot-screen">
+    <div class="boot-content">
+        <h1>SGX MASTER DECK</h1>
+        <h3>SISTEMA DE CONTROL GESTUAL</h3>
+        
+        <div class="compact-instr">
+            <p><span class="c-org">IZQ ✋</span> Filtro | Synth | Delay | Gater</p>
+            <p><span class="c-yel">DER 🤚</span> Núcleo | Partículas | Color | Cámara</p>
+            <p style="font-size: 0.75rem; text-align: center; margin-top: 15px; color: #666;">Pellizca tus dedos (Pulgar + Dedo) para activar los efectos.</p>
+        </div>
+        <button id="initBtn" class="btn-primary">CONECTAR INFRAESTRUCTURA</button>
+    </div>
+</div>
+
+<div id="hud-container" class="hidden">
+    <div class="top-nav">
+        <div class="brand-logo">
+            <h1>SPATIALGINEERS</h1>
+            <h2>SGX.SYNTHESIZE ENGINE</h2>
+        </div>
+        <div class="top-right-controls">
+            <button id="menuToggleBtn" class="hud-btn">⚙ MENÚ</button>
+            <div class="camera-monitor">
+                <video id="input_video" autoplay playsinline></video>
+                <canvas id="output_canvas" width="160" height="120"></canvas>
+                <div id="dot-l" class="tracker-dot"></div>
+                <div id="dot-r" class="tracker-dot"></div>
+                <div id="cam-status">CAM OFFLINE<br><span style="font-size:0.55rem; color:#fff; margin-top:4px;">USA EL MOUSE<br>(Click + Arrastrar)</span></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="bottom-decks">
+        <div class="midi-controller deck-l">
+            <div class="deck-title"><span class="c-org">AUDIO FX</span> <span>CH 1</span></div>
+            <div class="pad-grid">
+                <div class="pad" id="l-idx">FLT</div>
+                <div class="pad" id="l-mid">SYN</div>
+                <div class="pad" id="l-rng">DLY</div>
+                <div class="pad" id="l-pnk">GAT</div>
+            </div>
+            <div class="xy-display">
+                <div class="xy-row"><div class="xy-label">EJE X</div><div class="xy-bar-bg"><div class="xy-bar-fill fill-L" id="l-bar-x"></div></div></div>
+                <div class="xy-row"><div class="xy-label">EJE Y</div><div class="xy-bar-bg"><div class="xy-bar-fill fill-L" id="l-bar-y"></div></div></div>
+            </div>
+        </div>
+
+        <div class="midi-controller deck-r">
+            <div class="deck-title"><span class="c-yel">VISUAL FX</span> <span>CH 2</span></div>
+            <div class="pad-grid">
+                <div class="pad" id="r-idx">GEO</div>
+                <div class="pad" id="r-mid">PRT</div>
+                <div class="pad" id="r-rng">COL</div>
+                <div class="pad" id="r-pnk">CAM</div>
+            </div>
+            <div class="xy-display">
+                <div class="xy-row"><div class="xy-label">EJE X</div><div class="xy-bar-bg"><div class="xy-bar-fill fill-R" id="r-bar-x"></div></div></div>
+                <div class="xy-row"><div class="xy-label">EJE Y</div><div class="xy-bar-bg"><div class="xy-bar-fill fill-R" id="r-bar-y"></div></div></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="canvas-container"></div>
+
+<script>
+// --- CORE UTILS ---
+let isInitialized = false;
+let systemOnline = false;
+let lastHandSeen = 0;
+
+const lerp = (start, end, amt) => (1 - amt) * start + amt * end;
+const mapRange = (val, inMin, inMax, outMin, outMax) => {
+    let clamped = Math.max(inMin, Math.min(inMax, val));
+    return outMin + ((clamped - inMin) / (inMax - inMin)) * (outMax - outMin);
+};
+
+// --- STATE MANAGEMENT ---
+const s_state = {
+    L: { activePad: null, x: 0.5, y: 0.5, lastSeen: 0 },
+    R: { activePad: null, x: 0.5, y: 0.5, lastSeen: 0 },
+    visual: { 
+        coreScl: 1, coreRot: 0.002, 
+        partScl: 1, partRot: -0.001, 
+        cBase: new THREE.Color(0x32527B), cFX: new THREE.Color(0xFDCC0D), 
+        camFov: 60, camZ: 8 
+    }
+};
+
+// --- AUDIO ENGINE ---
+let actx, audioEl, filterNode, delayNode, wetGain, synthOsc, synthGain, gaterGain, gaterOsc;
+let gaterDepthGlobal;
+
+function initAudio() {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    
+    audioEl = new Audio();
+    audioEl.crossOrigin = "anonymous";
+    audioEl.src = 'https://static.wixstatic.com/mp3/fe81a7_5cd8c25c8a9841acbdb0726705d1f215.mp3';
+    audioEl.loop = true;
+    const source = actx.createMediaElementSource(audioEl);
+
+    const masterGain = actx.createGain(); masterGain.gain.value = 1;
+    masterGain.connect(actx.destination);
+
+    filterNode = actx.createBiquadFilter(); filterNode.type = 'lowpass'; filterNode.frequency.value = 20000;
+    
+    gaterGain = actx.createGain(); gaterGain.gain.value = 1;
+    gaterOsc = actx.createOscillator(); gaterOsc.type = 'square'; gaterOsc.start();
+    
+    gaterDepthGlobal = actx.createGain(); gaterDepthGlobal.gain.value = 0;
+    gaterOsc.connect(gaterDepthGlobal); gaterDepthGlobal.connect(gaterGain.gain);
+
+    delayNode = actx.createDelay(2.0); delayNode.delayTime.value = 0;
+    const delayFeedback = actx.createGain(); delayFeedback.gain.value = 0.5; 
+    wetGain = actx.createGain(); wetGain.gain.value = 0; 
+    
+    delayNode.connect(delayFeedback); delayFeedback.connect(delayNode);
+    delayNode.connect(wetGain); wetGain.connect(masterGain);
+
+    synthOsc = actx.createOscillator(); synthOsc.type = 'sine';
+    synthGain = actx.createGain(); synthGain.gain.value = 0;
+    synthOsc.connect(synthGain); synthGain.connect(masterGain);
+    synthOsc.start();
+
+    source.connect(filterNode);
+    filterNode.connect(gaterGain);
+    gaterGain.connect(masterGain); 
+    gaterGain.connect(delayNode);  
+
+    audioEl.play();
+}
+
+function processAudio() {
+    if(!actx) return;
+    const now = actx.currentTime;
+    const pad = s_state.L.activePad;
+    const x = s_state.L.x; const y = s_state.L.y;
+    const smooth = 0.1;
+
+    if (pad === 'idx') { 
+        filterNode.frequency.setTargetAtTime(mapRange(y, 0, 1, 300, 20000), now, smooth);
+        filterNode.Q.setTargetAtTime(mapRange(x, 0, 1, 0, 20), now, smooth);
+    } else {
+        filterNode.frequency.setTargetAtTime(20000, now, 0.3); 
+        filterNode.Q.setTargetAtTime(0, now, 0.3);
+    }
+
+    if (pad === 'mid') { 
+        synthOsc.frequency.setTargetAtTime(mapRange(x, 0, 1, 60, 800), now, smooth);
+        synthGain.gain.setTargetAtTime(mapRange(y, 0, 1, 0, 0.25), now, smooth); 
+    } else {
+        synthGain.gain.setTargetAtTime(0, now, 0.2); 
+    }
+
+    if (pad === 'rng') { 
+        delayNode.delayTime.setTargetAtTime(mapRange(x, 0, 1, 0.1, 0.8), now, smooth);
+        wetGain.gain.setTargetAtTime(mapRange(y, 0, 1, 0, 0.8), now, smooth);
+    } else {
+        wetGain.gain.setTargetAtTime(0, now, 0.5); 
+    }
+
+    if (pad === 'pnk') {
+        gaterOsc.frequency.setTargetAtTime(mapRange(x, 0, 1, 2, 20), now, smooth);
+        if(gaterDepthGlobal) gaterDepthGlobal.gain.setTargetAtTime(mapRange(y, 0, 1, 0, 1), now, smooth);
+    } else {
+        if(gaterDepthGlobal) gaterDepthGlobal.gain.setTargetAtTime(0, now, 0.2);
+    }
+}
+
+// --- THREE.JS VISUAL ENGINE ---
+let scene, camera, renderer, coreMesh, particleSystem;
+
+function initVisuals() {
+    scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x020203, 0.04);
+    camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 1000);
+    camera.position.z = 8;
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+    coreMesh = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(1.5, 2),
+        new THREE.MeshBasicMaterial({ color: 0x32527B, wireframe: true, transparent: true, opacity: 0.85 })
+    );
+    scene.add(coreMesh);
+
+    const pGeo = new THREE.BufferGeometry();
+    const pos = new Float32Array(1500 * 3);
+    for(let i=0; i<1500*3; i++) pos[i] = (Math.random() - 0.5) * 12;
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    particleSystem = new THREE.Points(pGeo, new THREE.PointsMaterial({
+        color: 0xFDCC0D, size: 0.06, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending
+    }));
+    scene.add(particleSystem);
+}
+
+function processVisuals() {
+    if(!coreMesh) return;
+    const pad = s_state.R.activePad;
+    const x = s_state.R.x; const y = s_state.R.y;
+    const v = s_state.visual;
+
+    if (pad === 'idx') { v.coreScl = mapRange(y, 0, 1, 0.5, 2.5); v.coreRot = mapRange(x, 0, 1, -0.15, 0.15); } 
+    else { v.coreScl = 1; v.coreRot = 0.003; }
+
+    if (pad === 'mid') { v.partScl = mapRange(y, 0, 1, 0.5, 3.5); v.partRot = mapRange(x, 0, 1, -0.1, 0.1); } 
+    else { v.partScl = 1; v.partRot = -0.001; }
+
+    if (pad === 'rng') { v.cBase.setHSL(x, 0.8, 0.5); v.cFX.setHSL(y, 0.8, 0.5); } 
+    else { v.cBase.setHex(0x32527B); v.cFX.setHex(0xFDCC0D); }
+
+    if (pad === 'pnk') { v.camFov = mapRange(y, 0, 1, 20, 130); v.camZ = mapRange(y, 0, 1, 15, 4); } 
+    else { v.camFov = 60; v.camZ = 8; }
+
+    const lerpSpeed = 0.1;
+    // FIx: Usar lerp normal con Vector3 para evitar problemas de compatibilidad con versiones antiguas de Three.js
+    coreMesh.scale.lerp(new THREE.Vector3(v.coreScl, v.coreScl, v.coreScl), lerpSpeed);
+    particleSystem.scale.lerp(new THREE.Vector3(v.partScl, v.partScl, v.partScl), lerpSpeed);
+    
+    coreMesh.material.color.lerp(v.cBase, lerpSpeed);
+    particleSystem.material.color.lerp(v.cFX, lerpSpeed);
+    
+    camera.fov = lerp(camera.fov, v.camFov, lerpSpeed);
+    camera.position.z = lerp(camera.position.z, v.camZ, lerpSpeed);
+    camera.updateProjectionMatrix();
+
+    coreMesh.rotation.y += v.coreRot;
+    coreMesh.rotation.x += 0.002;
+    particleSystem.rotation.y += v.partRot;
+}
+
+// --- MEDIAPIPE GESTURE ENGINE ---
+const videoEl = document.getElementById('input_video');
+const canvasEl = document.getElementById('output_canvas');
+const ctx = canvasEl.getContext('2d');
+const dotL = document.getElementById('dot-l');
+const dotR = document.getElementById('dot-r');
+
+const hands = new Hands({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+
+const PINCH_THRESH = 0.06; 
+
+function detectPinch(lm) {
+    const thumb = lm[4];
+    const fingers = [{id:'idx', tip:8}, {id:'mid', tip:12}, {id:'rng', tip:16}, {id:'pnk', tip:20}];
+    let active = null; let minDist = PINCH_THRESH; let cx = 0.5, cy = 0.5;
+
+    fingers.forEach(f => {
+        const tip = lm[f.tip];
+        const d = Math.hypot(thumb.x - tip.x, thumb.y - tip.y);
+        if (d < minDist) { 
+            minDist = d; active = f.id; 
+            cx = (thumb.x + tip.x) / 2; cy = (thumb.y + tip.y) / 2;
+        }
+    });
+    return { id: active, x: cx, y: cy };
+}
+
+function updateHUD() {
+    ['idx','mid','rng','pnk'].forEach(i => {
+        document.getElementById(`l-${i}`).classList.remove('active-L');
+        document.getElementById(`r-${i}`).classList.remove('active-R');
+    });
+    if(s_state.L.activePad) document.getElementById(`l-${s_state.L.activePad}`).classList.add('active-L');
+    if(s_state.R.activePad) document.getElementById(`r-${s_state.R.activePad}`).classList.add('active-R');
+    
+    document.getElementById('l-bar-x').style.width = `${s_state.L.x * 100}%`;
+    document.getElementById('l-bar-y').style.width = `${s_state.L.y * 100}%`;
+    document.getElementById('r-bar-x').style.width = `${s_state.R.x * 100}%`;
+    document.getElementById('r-bar-y').style.width = `${s_state.R.y * 100}%`;
+}
+
+hands.onResults((res) => {
+    ctx.save(); ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    ctx.drawImage(res.image, 0, 0, canvasEl.width, canvasEl.height);
+
+    let fL = false, fR = false;
+    const now = Date.now();
+
+    if (res.multiHandLandmarks && res.multiHandLandmarks.length > 0) {
+        lastHandSeen = now;
+        document.getElementById('cam-status').style.display = 'none';
+
+        for (let i = 0; i < res.multiHandLandmarks.length; i++) {
+            const lm = res.multiHandLandmarks[i];
+            const isLeft = res.multiHandedness[i].label === 'Right'; 
+
+            drawConnectors(ctx, lm, HAND_CONNECTIONS, {color: 'rgba(100,100,100,0.5)', lineWidth: 1});
+            const pinch = detectPinch(lm);
+            
+            const nX = mapRange(1 - pinch.x, 0.25, 0.75, 0, 1);
+            const nY = mapRange(1 - pinch.y, 0.25, 0.75, 0, 1);
+
+            if (isLeft) {
+                fL = true; s_state.L.lastSeen = now; s_state.L.activePad = pinch.id;
+                if(pinch.id) { s_state.L.x = lerp(s_state.L.x, nX, 0.3); s_state.L.y = lerp(s_state.L.y, nY, 0.3); }
+                drawLandmarks(ctx, lm, {color: pinch.id ? '#B87333' : '#888', radius: pinch.id?3:1});
+                dotL.style.opacity = pinch.id ? 1 : 0;
+                dotL.style.left = `${(1 - pinch.x) * 100}%`; dotL.style.top = `${pinch.y * 100}%`;
+            } else {
+                fR = true; s_state.R.lastSeen = now; s_state.R.activePad = pinch.id;
+                if(pinch.id) { s_state.R.x = lerp(s_state.R.x, nX, 0.3); s_state.R.y = lerp(s_state.R.y, nY, 0.3); }
+                drawLandmarks(ctx, lm, {color: pinch.id ? '#FDCC0D' : '#888', radius: pinch.id?3:1});
+                dotR.style.opacity = pinch.id ? 1 : 0;
+                dotR.style.left = `${(1 - pinch.x) * 100}%`; dotR.style.top = `${pinch.y * 100}%`;
+            }
+        }
+    }
+    
+    if(!fL && (now - s_state.L.lastSeen > 150)) { s_state.L.activePad = null; dotL.style.opacity = 0; }
+    if(!fR && (now - s_state.R.lastSeen > 150)) { s_state.R.activePad = null; dotR.style.opacity = 0; }
+
+    updateHUD();
+    ctx.restore();
+});
+
+const cameraHandler = new Camera(videoEl, { onFrame: async () => { if(systemOnline) await hands.send({image: videoEl}); }, width: 160, height: 120 });
+
+// --- FALLBACK MOUSE/TOUCH ---
+function enableMouseFallback() {
+    let isMouseDown = false;
+    
+    const updateMouse = (clientX, clientY) => {
+        const nX = mapRange(clientX / window.innerWidth, 0, 1, 0, 1);
+        const nY = mapRange(1 - (clientY / window.innerHeight), 0, 1, 0, 1); // Invertir Y
+        
+        s_state.R.lastSeen = Date.now() + 100;
+        s_state.R.activePad = isMouseDown ? 'idx' : null;
+        
+        if(isMouseDown) {
+            s_state.R.x = lerp(s_state.R.x, nX, 0.4);
+            s_state.R.y = lerp(s_state.R.y, nY, 0.4);
+        }
+        updateHUD();
+    };
+
+    window.addEventListener('mousedown', () => isMouseDown = true);
+    window.addEventListener('mouseup', () => { isMouseDown = false; s_state.R.activePad = null; updateHUD(); });
+    window.addEventListener('mousemove', (e) => {
+        if(!systemOnline || Date.now() - lastHandSeen < 2000) return; // Prioriza la cámara si está activa
+        updateMouse(e.clientX, e.clientY);
+    });
+
+    window.addEventListener('touchstart', () => isMouseDown = true, {passive: true});
+    window.addEventListener('touchend', () => { isMouseDown = false; s_state.R.activePad = null; updateHUD(); }, {passive: true});
+    window.addEventListener('touchmove', (e) => {
+        if(!systemOnline || Date.now() - lastHandSeen < 2000) return;
+        updateMouse(e.touches[0].clientX, e.touches[0].clientY);
+    }, {passive: true});
+}
+
+// --- BOOT SEQUENCE & MENU TOGGLE ---
+document.getElementById('initBtn').addEventListener('click', () => {
+    // 1. Ocultar Menú INMEDIATAMENTE (Evita quedarse atrapado)
+    document.getElementById('boot-screen').classList.add('hidden');
+    document.getElementById('hud-container').classList.remove('hidden');
+    
+    if(!isInitialized) {
+        isInitialized = true;
+        document.getElementById('initBtn').innerText = "REANUDAR SESIÓN";
+        
+        initVisuals();
+        initAudio();
+        
+        systemOnline = true;
+        runEngine();
+
+        // 2. Iniciar Cámara en el Background
+        cameraHandler.start().catch(e => {
+            console.warn("Cámara offline o bloqueada:", e);
+            document.getElementById('cam-status').style.display = 'flex';
+            enableMouseFallback(); // Activar control con mouse/dedo si falla la cámara
+        });
+        
+        enableMouseFallback(); // Siempre activarlo por si acaso
+    } else {
+        if(actx && actx.state === 'suspended') actx.resume();
+    }
+});
+
+// Botón para regresar al menú
+document.getElementById('menuToggleBtn').addEventListener('click', () => {
+    document.getElementById('boot-screen').classList.remove('hidden');
+    document.getElementById('hud-container').classList.add('hidden');
+});
+
+function runEngine() {
+    requestAnimationFrame(runEngine);
+    if(systemOnline) {
+        processAudio();
+        processVisuals();
+    }
+    if(renderer && scene) renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+    if(camera) {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+});
+</script>
+</body>
+</html>
